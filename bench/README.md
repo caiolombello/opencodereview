@@ -141,4 +141,5 @@ docker run --rm -v "$PWD/repo:/work/repo:z" \
 - **What gets posted:** findings go out as a comment review with inline comments, and a clean review as the result comment. The PR summary comment is off.
 - **Repeat runs:** every run uses one fixed installation identity, so a repeat run updates the result comment and skips findings that are already posted. It still reviews the whole pull request: there is no incremental review without the database.
 - **Settings:** `OCR_PROVIDER`, `OCR_MODEL`, `OCR_EFFORT`, `OCR_MAX_FILES` and `OCR_DEADLINE_SECS`. Other settings keep the product defaults.
+- **Dry run:** `OCR_DRY_RUN=1` reviews and posts nothing. The result's `wouldPost` holds the review body and the inline comments it would publish. A dry run also takes a closed or merged pull request.
 - **Result:** printed as one JSON line, and written to `OCR_OUT` when it is set. The exit status is non-zero when the review fails or the result is not published.

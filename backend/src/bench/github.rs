@@ -35,9 +35,12 @@ pub fn run_from_env() -> Result<(), String> {
         return Err("GH_TOKEN is required: a token that can read the pull request and post reviews".into());
     }
     let repo = PathBuf::from(env("OCR_REPO").unwrap_or_else(|| "/work/repo".into()));
+    // A dry run reviews and reports what it would post, and posts nothing. It also takes a closed
+    // or merged pull request, reviewed at its last head against its recorded base.
+    let dry_run = env("OCR_DRY_RUN").is_some_and(|value| matches!(value.as_str(), "1" | "true"));
 
     let live = crate::github::live_pr_state(&nwo, number)?;
-    if live.state != "OPEN" {
+    if live.state != "OPEN" && !dry_run {
         return Err(format!(
             "{nwo}#{number} is {}; only open pull requests are reviewed",
             live.state
@@ -110,7 +113,8 @@ pub fn run_from_env() -> Result<(), String> {
         }
     }
     println!(
-        "ocr-bench: reviewing {nwo}#{number} at {} with {}",
+        "ocr-bench: {} {nwo}#{number} at {} with {}",
+        if dry_run { "dry run of" } else { "reviewing" },
         &live.head_sha[..12],
         super::engine_label(&db, &engine.provider)?
     );
@@ -135,8 +139,8 @@ pub fn run_from_env() -> Result<(), String> {
 
     let reviewed = super::run(&db, &inputs, deadline);
     let database = db.open()?;
-    let output = match reviewed {
-        Ok(reviewed) => reviewed.output,
+    let (output, engine_used) = match reviewed {
+        Ok(reviewed) => (reviewed.output, reviewed.engine),
         Err(error) => {
             let _ = database.fail_review_run(inputs.run_id, &error);
             return Err(format!("The review failed: {error}"));
@@ -169,16 +173,47 @@ pub fn run_from_env() -> Result<(), String> {
             crate::pg_params![inputs.run_id, live.base_ref],
         )
         .map_err(|error| error.to_string())?;
-    let has_findings = crate::server::review_has_findings(output.comments_json.as_deref(), Some(&output.body));
-    crate::server::handle_completed_review(&database, &inputs, output.no_new_changes, has_findings);
+    // As the server does since #116: the coverage belongs to the finished run, before posting.
     let _ = database.finalize_review_coverage(inputs.run_id);
+    let has_findings = crate::server::review_has_findings(output.comments_json.as_deref(), Some(&output.body));
+    let mut points = match output.comments_json.as_deref() {
+        Some(raw) => super::export::points(raw, "")?,
+        None => Vec::new(),
+    };
+    points.extend(super::export::suggestions(&output.body));
+    let count = |kind: &str| points.iter().filter(|point| point.kind == kind).count();
+    let (finding_count, question_count, suggestion_count) = (count("finding"), count("question"), count("suggestion"));
+    if !dry_run {
+        crate::server::handle_completed_review(&database, &inputs, output.no_new_changes, has_findings);
+    }
 
-    let result = database.review_result(inputs.pr_id)?;
+    let result = if dry_run {
+        None
+    } else {
+        database.review_result(inputs.pr_id)?
+    };
     let report = json!({
         "repository": nwo,
         "number": number,
         "head": live.head_sha,
+        "base": live.base_sha,
+        "dryRun": dry_run,
+        "engine": engine_used,
         "findings": has_findings,
+        "findingCount": finding_count,
+        "questionCount": question_count,
+        "suggestionCount": suggestion_count,
+        "wouldPost": dry_run.then(|| json!({
+            "body": output.body,
+            "comments": points.iter().map(|point| json!({
+                "kind": point.kind,
+                "path": point.path,
+                "side": point.side,
+                "line": point.end_line,
+                "startLine": point.start_line,
+                "body": point.body,
+            })).collect::<Vec<_>>(),
+        })),
         "result": result.as_ref().map(|result| json!({
             "state": result.effective_state,
             "publication": result.publication_status,
@@ -191,6 +226,7 @@ pub fn run_from_env() -> Result<(), String> {
             "outputTokens": usage.output_tokens,
             "cacheReadTokens": usage.cache_read_tokens,
             "cacheCreationTokens": usage.cache_creation_tokens,
+            "model": usage.model,
         },
     });
     println!("{report}");
@@ -200,6 +236,9 @@ pub fn run_from_env() -> Result<(), String> {
             serde_json::to_vec_pretty(&report).map_err(|error| error.to_string())?,
         )
         .map_err(|error| format!("Could not write {path}: {error}"))?;
+    }
+    if dry_run {
+        return Ok(());
     }
     // `disabled` is the result comment the settings leave out: the server posts one only for a clean
     // review. Findings go out as the review itself.
