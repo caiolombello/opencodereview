@@ -23,6 +23,9 @@ const CLAUDE: &[EngineModel] = &[
 /// Codex's `debug models` catalogue for ChatGPT plans; `default` leaves the choice to Codex.
 const CODEX: &[EngineModel] = &[
     model("default", "Codex default", CODEX_EFFORTS_XHIGH, "medium"),
+    model("gpt-6.2-sol", "GPT-6.2 Sol", CODEX_EFFORTS, "low"),
+    model("gpt-6.2-astra", "GPT-6.2 Astra", CODEX_EFFORTS, "low"),
+    model("gpt-6.1-terra", "GPT-6.1 Terra", CODEX_EFFORTS, "low"),
     model("gpt-6-astra", "GPT-6 Astra", CODEX_EFFORTS, "low"),
     model("gpt-6.1-sol", "GPT-6.1 Sol", CODEX_EFFORTS, "low"),
     model("gpt-6-sol", "GPT-6 Sol", CODEX_EFFORTS, "medium"),
