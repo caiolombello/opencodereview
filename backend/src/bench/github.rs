@@ -181,8 +181,25 @@ pub fn run_from_env() -> Result<(), String> {
         None => Vec::new(),
     };
     points.extend(super::export::suggestions(&output.body));
+    // Inline points, plus the `[Finding]`/`[Question]` headings of the review body itself.
+    let in_body = |tag: &str| {
+        output
+            .body
+            .lines()
+            .filter(|line| {
+                line.trim_start()
+                    .trim_start_matches(['*', '_', '>', '-', '#'])
+                    .trim_start()
+                    .starts_with(tag)
+            })
+            .count()
+    };
     let count = |kind: &str| points.iter().filter(|point| point.kind == kind).count();
-    let (finding_count, question_count, suggestion_count) = (count("finding"), count("question"), count("suggestion"));
+    let (finding_count, question_count, suggestion_count) = (
+        count("finding") + in_body("[Finding]"),
+        count("question") + in_body("[Question]"),
+        count("suggestion"),
+    );
     if !dry_run {
         crate::server::handle_completed_review(&database, &inputs, output.no_new_changes, has_findings);
     }
